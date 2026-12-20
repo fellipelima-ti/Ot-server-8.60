@@ -159,6 +159,15 @@ class WsSession : public Connection, public std::enable_shared_from_this<WsSessi
       game_.playerSay(playerId_, jstr(m, "text"));
     } else if (type == "target") {
       game_.playerSetTarget(playerId_, static_cast<CreatureId>(jint(m, "id")));
+    } else if (type == "use") {
+      game_.playerUseItem(playerId_, static_cast<int>(jint(m, "slot", -1)));
+    } else if (type == "unequip") {
+      game_.playerUnequip(playerId_, slotFromName(jstr(m, "slot")));
+    } else if (type == "drop") {
+      game_.playerDrop(playerId_, static_cast<int>(jint(m, "slot", -1)));
+    } else if (type == "pickup") {
+      game_.playerPickup(playerId_, {static_cast<int>(jint(m, "x", -1)), static_cast<int>(jint(m, "y", -1))},
+                         static_cast<int>(jint(m, "index", -1)));
     } else if (type == "logout") {
       game_.leaveGame(playerId_);
       playerId_ = 0;
@@ -220,6 +229,7 @@ class WsSession : public Connection, public std::enable_shared_from_this<WsSessi
 
     auto row = game_.newCharacter(accountId_, fixed, vocation);
     if (!db_.createPlayer(row)) return sendError("Não foi possível criar o personagem.");
+    db_.saveItems(row.id, game_.startItemRows(vocation));
     LOG("Personagem criado: " << fixed << " (conta " << accountName_ << ")");
     sendCharacters();
   }

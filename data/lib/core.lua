@@ -1,7 +1,7 @@
 -- Biblioteca base: despachante de eventos.
 -- Cada script registra funções com registerEvent em vez de sobrescrever os eventos globais.
 
-Events = { login = {}, logout = {}, say = {}, move = {}, kill = {}, death = {}, levelup = {} }
+Events = { login = {}, logout = {}, say = {}, move = {}, kill = {}, death = {}, levelup = {}, useitem = {} }
 
 function registerEvent(name, fn)
   local list = Events[name]
@@ -28,6 +28,8 @@ function onMove(cid, x, y) dispatch("move", cid, x, y) end
 function onKill(cid, monster) dispatch("kill", cid, monster) end
 function onDeath(cid) dispatch("death", cid) end
 function onLevelUp(cid, level) dispatch("levelup", cid, level) end
+-- Devolva true em um handler "useitem" para substituir o uso padrão do item.
+function onUseItem(cid, item, slot) return dispatch("useitem", cid, item, slot) end
 
 -- Utilidades
 function string.trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end

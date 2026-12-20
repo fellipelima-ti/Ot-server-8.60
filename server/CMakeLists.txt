@@ -22,6 +22,7 @@ add_executable(aurelith
   src/scripting.cpp
   src/game.cpp
   src/network.cpp
+  src/item.cpp
   src/json_impl.cpp
 )
 

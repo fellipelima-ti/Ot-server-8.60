@@ -55,7 +55,7 @@ canvas {
 #chat-log .warning { color: #ff9f6b; }
 #chat-log .broadcast { color: #ff6b6b; font-weight: 600; }
 #chat-input { width: 960px; max-width: 95vw; margin: 0; }
-.side { width: 230px; }
+.side { width: 290px; }
 .side p { margin: 6px 0; font-size: 14px; }
 .bar {
   position: relative; height: 18px; background: #12141a; border-radius: 3px; margin: 6px 0; overflow: hidden;
@@ -65,4 +65,31 @@ canvas {
 .fill.hp { background: #c0392b; }
 .fill.mana { background: #2e6fd8; }
 .fill.exp { background: #b8860b; }
-.help { padding-left: 18px; font-size: 13px; color: #b5b0a5; }
+.help { font-size: 13px; color: #b5b0a5; margin-top: 10px; }
+.help ul { padding-left: 18px; margin: 6px 0; }
+.help summary { cursor: pointer; color: #e0b862; }
+.stats-line { font-size: 13px !important; }
+h4 small { text-transform: none; letter-spacing: 0; font-size: 11px; }
+.grid { display: grid; grid-template-columns: repeat(5, 48px); gap: 4px; }
+.equipment { display: grid; grid-template-columns: repeat(3, 48px); gap: 4px; justify-content: start; }
+.cell {
+  position: relative; width: 48px; height: 48px; background: #12141a; border: 1px solid #3a3f4c;
+  border-radius: 4px; display: flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.cell:hover { border-color: #e0b862; }
+.cell img { width: 40px; height: 40px; image-rendering: pixelated; pointer-events: none; }
+.cell .count {
+  position: absolute; right: 2px; bottom: 1px; font-size: 11px; font-weight: 700; color: #fff;
+  text-shadow: 1px 1px 0 #000; pointer-events: none;
+}
+.cell .label { font-size: 10px; color: #5c606b; text-align: center; pointer-events: none; }
+.cell.locked { opacity: 0.45; cursor: not-allowed; }
+.pile { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 6px; }
+.pile button { flex: 0 0 auto; padding: 6px 8px; font-size: 12px; }
+#tooltip {
+  position: fixed; z-index: 10; max-width: 240px; padding: 8px 10px; background: #0d0f14;
+  border: 1px solid #e0b862; border-radius: 4px; font-size: 12px; pointer-events: none; line-height: 1.5;
+}
+#tooltip strong { color: #e0b862; font-size: 13px; }
+#tooltip .bad { color: #ff7b6b; }
+#chat-log .loot { color: #9fd4ff; }

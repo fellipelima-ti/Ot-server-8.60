@@ -69,6 +69,22 @@ bool Game::loadData(const std::string& dataDir) {
     v.maxDamage = static_cast<int>(luaFieldInt(L, -1, "maxDamage", v.maxDamage));
     v.attackRange = static_cast<int>(luaFieldInt(L, -1, "attackRange", v.attackRange));
     v.attackDelay = static_cast<int>(luaFieldInt(L, -1, "attackDelay", v.attackDelay));
+    lua_getfield(L, -1, "startItems");
+    if (lua_istable(L, -1)) {
+      for (lua_Integer j = 1; j <= static_cast<lua_Integer>(lua_rawlen(L, -1)); ++j) {
+        lua_rawgeti(L, -1, j);
+        if (lua_istable(L, -1)) {
+          lua_rawgeti(L, -1, 1);
+          lua_rawgeti(L, -2, 2);
+          std::string id = lua_isstring(L, -2) ? lua_tostring(L, -2) : "";
+          int count = lua_isnumber(L, -1) ? static_cast<int>(lua_tointeger(L, -1)) : 1;
+          lua_pop(L, 2);
+          if (!id.empty()) v.startItems.emplace_back(id, count);
+        }
+        lua_pop(L, 1);
+      }
+    }
+    lua_pop(L, 1);
     vocations_.push_back(v);
     lua_pop(L, 1);
   }
@@ -77,6 +93,58 @@ bool Game::loadData(const std::string& dataDir) {
     LOG("Nenhuma vocação definida");
     return false;
   }
+
+  if (!lua_.runFile(dataDir + "/items.lua")) return false;
+  lua_getglobal(L, "items");
+  if (lua_istable(L, -1)) {
+    for (lua_Integer i = 1; i <= static_cast<lua_Integer>(lua_rawlen(L, -1)); ++i) {
+      lua_rawgeti(L, -1, i);
+      ItemType t;
+      t.id = luaFieldString(L, -1, "id", "");
+      t.name = luaFieldString(L, -1, "name", t.id);
+      t.icon = luaFieldString(L, -1, "icon", "misc");
+      t.color = luaFieldString(L, -1, "color", "#cccccc");
+      t.description = luaFieldString(L, -1, "description", "");
+      std::string slot = luaFieldString(L, -1, "slot", "");
+      t.slot = slot.empty() ? Slot::None : slotFromName(slot);
+      if (!slot.empty() && t.slot == Slot::None) LOG("Item " << t.id << ": espaço desconhecido '" << slot << "'");
+      t.stackable = luaFieldBool(L, -1, "stackable", false);
+      t.twoHanded = luaFieldBool(L, -1, "twoHanded", false);
+      t.attack = static_cast<int>(luaFieldInt(L, -1, "attack", 0));
+      t.defense = static_cast<int>(luaFieldInt(L, -1, "defense", 0));
+      t.magic = static_cast<int>(luaFieldInt(L, -1, "magic", 0));
+      t.range = static_cast<int>(luaFieldInt(L, -1, "range", 0));
+      t.level = static_cast<int>(luaFieldInt(L, -1, "level", 0));
+      t.heal = static_cast<int>(luaFieldInt(L, -1, "heal", 0));
+      t.mana = static_cast<int>(luaFieldInt(L, -1, "mana", 0));
+      t.value = luaFieldInt(L, -1, "value", 0);
+      if (t.slot != Slot::None) t.stackable = false;
+      lua_getfield(L, -1, "vocations");
+      if (lua_istable(L, -1)) {
+        for (lua_Integer j = 1; j <= static_cast<lua_Integer>(lua_rawlen(L, -1)); ++j) {
+          lua_rawgeti(L, -1, j);
+          std::string name = lua_isstring(L, -1) ? lua_tostring(L, -1) : "";
+          lua_pop(L, 1);
+          bool found = false;
+          for (size_t v = 0; v < vocations_.size(); ++v)
+            if (vocations_[v].name == name) {
+              t.vocations.insert(static_cast<int>(v));
+              found = true;
+            }
+          if (!found) LOG("Item " << t.id << ": vocação desconhecida '" << name << "'");
+        }
+      }
+      lua_pop(L, 1);
+      if (t.id.empty()) LOG("Item sem id ignorado");
+      else if (!items_.emplace(t.id, t).second) LOG("Item duplicado: " << t.id);
+      lua_pop(L, 1);
+    }
+  }
+  lua_pop(L, 1);
+
+  for (auto& v : vocations_)
+    for (auto& [id, count] : v.startItems)
+      if (!items_.count(id)) LOG("Item inicial desconhecido: " << id);
 
   if (!lua_.runFile(dataDir + "/monsters.lua")) return false;
 
@@ -96,6 +164,22 @@ bool Game::loadData(const std::string& dataDir) {
       t.attackDelay = static_cast<int>(luaFieldInt(L, -1, "attackDelay", t.attackDelay));
       t.sight = static_cast<int>(luaFieldInt(L, -1, "sight", t.sight));
       t.aggressive = luaFieldBool(L, -1, "aggressive", t.aggressive);
+      lua_getfield(L, -1, "loot");
+      if (lua_istable(L, -1)) {
+        for (lua_Integer j = 1; j <= static_cast<lua_Integer>(lua_rawlen(L, -1)); ++j) {
+          lua_rawgeti(L, -1, j);
+          LootEntry e;
+          std::string id = luaFieldString(L, -1, "item", "");
+          e.type = itemType(id);
+          e.chance = luaFieldNumber(L, -1, "chance", 100);
+          e.min = static_cast<int>(luaFieldInt(L, -1, "min", 1));
+          e.max = static_cast<int>(luaFieldInt(L, -1, "max", e.min));
+          if (e.type) t.loot.push_back(e);
+          else LOG("Loot de " << t.name << ": item desconhecido '" << id << "'");
+          lua_pop(L, 1);
+        }
+      }
+      lua_pop(L, 1);
       if (!t.name.empty()) monsterTypes_[t.name] = t;
       lua_pop(L, 1);
     }
@@ -136,7 +220,7 @@ bool Game::loadData(const std::string& dataDir) {
       if (spawnMonster(i)) ++spawned;
       else spawns_[i].pending.push_back(nowMs() + spawns_[i].respawnMs);
 
-  LOG(vocations_.size() << " vocações, " << monsterTypes_.size() << " tipos de monstro, " << spawned
+  LOG(vocations_.size() << " vocações, " << items_.size() << " itens, " << monsterTypes_.size() << " tipos de monstro, " << spawned
                         << " monstros no mapa, " << scripts.size() << " scripts.");
   return true;
 }
@@ -164,6 +248,7 @@ void Game::tick() {
   processPlayers(now);
   processMonsters(now);
   processSpawns(now);
+  processGround(now);
   cleanupDead();
   sendStates();
   effects_.clear();
@@ -189,6 +274,8 @@ void Game::processPlayers(int64_t now) {
     Player& p = *pp;
     const Vocation& voc = vocations_[p.vocation];
 
+    if (p.inventoryDirty) sendInventory(p);
+
     if (now - p.lastRegen >= regenIntervalMs_) {
       p.lastRegen = now;
       p.health = std::min(p.maxHealth, p.health + voc.healthRegen + p.level / 4);
@@ -201,10 +288,12 @@ void Game::processPlayers(int64_t now) {
       p.target = 0;
       continue;
     }
-    if (distance(p.pos, m->pos) <= voc.attackRange && now - p.lastAttack >= voc.attackDelay) {
+    int range = p.inventory.weaponRange() > 0 ? p.inventory.weaponRange() : voc.attackRange;
+    if (distance(p.pos, m->pos) <= range && now - p.lastAttack >= voc.attackDelay) {
       p.lastAttack = now;
-      int dmg = random(voc.minDamage, voc.maxDamage) + p.level / 2;
-      if (voc.attackRange > 1) addEffect(m->pos, "arrow");
+      int weapon = p.inventory.totalAttack();
+      int dmg = random(voc.minDamage, voc.maxDamage) + p.level / 2 + random(weapon / 2, weapon);
+      if (range > 1) addEffect(m->pos, "arrow");
       damage(&p, *m, dmg, "hit");
     }
   }
@@ -235,7 +324,8 @@ void Game::processMonsters(int64_t now) {
       if (distance(m.pos, target->pos) <= 1) {
         if (now - m.lastAttack >= t.attackDelay && t.maxDamage > 0) {
           m.lastAttack = now;
-          damage(&m, *target, random(t.minDamage, t.maxDamage), "hit");
+          int def = target->inventory.totalDefense();
+          damage(&m, *target, random(t.minDamage, t.maxDamage) - random(def / 2, def), "hit");
         }
       } else if (now - m.lastMove >= m.moveDelay) {
         moveMonsterTowards(m, target->pos, now);
@@ -374,8 +464,26 @@ void Game::sendState(Player& p) {
     effects.push_back(json::object{{"x", e.pos.x}, {"y", e.pos.y}, {"kind", e.kind}, {"text", e.text}});
   }
 
+  int64_t now = nowMs();
+  json::array ground, nearby;
+  for (const auto& [key, pile] : ground_) {
+    if (pile.items.empty()) continue;
+    if (std::abs(pile.pos.x - p.pos.x) > kViewX || std::abs(pile.pos.y - p.pos.y) > kViewY) continue;
+    const ItemStack& top = pile.items.back();
+    ground.push_back(json::object{{"x", pile.pos.x}, {"y", pile.pos.y}, {"id", top.type->id},
+                                  {"n", static_cast<int>(pile.items.size())}});
+    if (distance(pile.pos, p.pos) <= 1) {
+      json::array list;
+      for (const auto& s : pile.items) list.push_back(json::object{{"id", s.type->id}, {"count", s.count}});
+      bool locked = pile.ownerDbId && pile.ownerDbId != p.dbId && now < pile.ownerUntil;
+      nearby.push_back(json::object{{"x", pile.pos.x}, {"y", pile.pos.y}, {"items", std::move(list)},
+                                    {"locked", locked}});
+    }
+  }
+
   json::object msg{{"t", "state"}, {"you", std::move(you)}, {"creatures", std::move(creatures)},
-                   {"effects", std::move(effects)}};
+                   {"effects", std::move(effects)}, {"ground", std::move(ground)},
+                   {"nearby", std::move(nearby)}};
   sendToPlayer(p, json::serialize(msg));
 }
 
@@ -437,6 +545,16 @@ Player* Game::enterGame(const std::shared_ptr<Connection>& conn, const Database:
   p->moveDelay = 220;
   p->lastRegen = nowMs();
   p->connection = conn;
+  for (const auto& it : db_.loadItems(row.id)) {
+    const ItemType* type = itemType(it.item);
+    if (!type) {
+      LOG("Item desconhecido '" << it.item << "' de " << row.name << " ignorado.");
+      continue;
+    }
+    ItemStack stack{type, std::max(1, it.count)};
+    if (it.slot >= 0 && it.slot < Inventory::kBackpackSlots) p->inventory.backpack[it.slot] = stack;
+    else if (it.slot >= 100 && it.slot < 100 + kEquipmentSlots) p->inventory.equipment[it.slot - 100] = stack;
+  }
   updateStats(*p);
   p->health = row.health > 0 ? std::min(row.health, p->maxHealth) : p->maxHealth;
   p->mana = std::clamp(row.mana, 0, p->maxMana);
@@ -455,6 +573,7 @@ Player* Game::enterGame(const std::shared_ptr<Connection>& conn, const Database:
 
   conn->send(json::serialize(json::object{
       {"t", "map"}, {"w", map_.width()}, {"h", map_.height()}, {"tiles", map_.tiles()}}));
+  sendItemCatalog(*conn);
   conn->send(json::serialize(json::object{{"t", "enter"},
                                           {"id", raw->id},
                                           {"name", raw->name},
@@ -489,6 +608,17 @@ void Game::savePlayer(Player& p) {
   row.x = p.pos.x;
   row.y = p.pos.y;
   db_.savePlayer(row);
+
+  std::vector<Database::ItemRow> items;
+  for (int i = 0; i < Inventory::kBackpackSlots; ++i) {
+    const auto& s = p.inventory.backpack[i];
+    if (!s.empty()) items.push_back({i, s.type->id, s.count});
+  }
+  for (int i = 0; i < kEquipmentSlots; ++i) {
+    const auto& s = p.inventory.equipment[i];
+    if (!s.empty()) items.push_back({100 + i, s.type->id, s.count});
+  }
+  db_.saveItems(p.dbId, items);
 }
 
 // ---------------------------------------------------------------------------
@@ -561,7 +691,8 @@ void Game::damage(Creature* attacker, Creature& target, int amount, const std::s
   if (!target.alive()) return;
   amount = std::max(0, amount);
   target.health -= amount;
-  addEffect(target.pos, effect, amount > 0 ? std::to_string(amount) : "0");
+  if (amount == 0) addEffect(target.pos, "block");
+  else addEffect(target.pos, effect, std::to_string(amount));
 
   if (attacker && !target.isPlayer() && attacker->isPlayer()) target.target = attacker->id;
   if (target.health <= 0) {
@@ -580,6 +711,7 @@ void Game::onDeath(Creature& dead, Creature* killer) {
   if (!dead.isPlayer()) {
     auto& m = static_cast<Monster&>(dead);
     addEffect(m.pos, "death");
+    dropLoot(m, killer && killer->isPlayer() ? static_cast<Player*>(killer) : nullptr);
     spawns_[m.spawnIndex].pending.push_back(nowMs() + spawns_[m.spawnIndex].respawnMs);
     if (killer && killer->isPlayer()) {
       auto& p = static_cast<Player&>(*killer);
@@ -705,4 +837,275 @@ bool Game::findFreeTile(Position center, int radius, Position& out, bool randomi
         }
       }
   return false;
+}
+
+// ---------------------------------------------------------------------------
+// Itens, inventário e loot
+// ---------------------------------------------------------------------------
+
+namespace {
+constexpr int64_t kLootOwnerMs = 15000;    // loot reservado para quem matou
+constexpr int64_t kGroundExpireMs = 120000;  // itens somem do chão
+constexpr size_t kMaxPileStacks = 20;
+constexpr int kUseDelayMs = 1000;
+
+json::value stackJson(const ItemStack& s) {
+  if (s.empty()) return nullptr;
+  return json::object{{"id", s.type->id}, {"count", s.count}};
+}
+
+std::string itemLabel(const ItemType* t, int count) {
+  return count > 1 ? std::to_string(count) + "x " + t->name : t->name;
+}
+}  // namespace
+
+const ItemType* Game::itemType(const std::string& id) const {
+  auto it = items_.find(id);
+  return it == items_.end() ? nullptr : &it->second;
+}
+
+std::vector<Database::ItemRow> Game::startItemRows(int vocation) const {
+  Inventory inv;
+  for (auto& [id, count] : vocations_.at(vocation).startItems)
+    if (const ItemType* t = itemType(id)) {
+      // Equipa direto o que for equipável e ainda tiver o espaço livre.
+      if (t->equippable() && inv.equipment[static_cast<int>(t->slot)].empty())
+        inv.equipment[static_cast<int>(t->slot)] = {t, 1};
+      else
+        inv.add(t, count);
+    }
+  std::vector<Database::ItemRow> rows;
+  for (int i = 0; i < Inventory::kBackpackSlots; ++i)
+    if (!inv.backpack[i].empty()) rows.push_back({i, inv.backpack[i].type->id, inv.backpack[i].count});
+  for (int i = 0; i < kEquipmentSlots; ++i)
+    if (!inv.equipment[i].empty()) rows.push_back({100 + i, inv.equipment[i].type->id, inv.equipment[i].count});
+  return rows;
+}
+
+int Game::giveItem(Player& p, const ItemType* type, int count) {
+  int added = p.inventory.add(type, count);
+  if (added > 0) p.inventoryDirty = true;
+  return added;
+}
+
+bool Game::takeItem(Player& p, const ItemType* type, int count) {
+  if (!p.inventory.remove(type, count)) return false;
+  p.inventoryDirty = true;
+  return true;
+}
+
+void Game::sendItemCatalog(Connection& conn) {
+  json::object list;
+  for (const auto& [id, t] : items_) {
+    json::array vocs;
+    for (int v : t.vocations) vocs.push_back(json::string(vocations_[v].name));
+    list[id] = json::object{{"name", t.name},           {"icon", t.icon},         {"color", t.color},
+                            {"description", t.description}, {"slot", slotName(t.slot)},
+                            {"stackable", t.stackable}, {"twoHanded", t.twoHanded}, {"attack", t.attack},
+                            {"defense", t.defense},     {"magic", t.magic},       {"range", t.range},
+                            {"level", t.level},         {"heal", t.heal},         {"mana", t.mana},
+                            {"value", t.value},         {"vocations", std::move(vocs)}};
+  }
+  conn.send(json::serialize(json::object{{"t", "items"}, {"list", std::move(list)}}));
+}
+
+void Game::sendInventory(Player& p) {
+  p.inventoryDirty = false;
+  json::array backpack;
+  for (const auto& s : p.inventory.backpack) backpack.push_back(stackJson(s));
+  json::object equipment;
+  for (int i = 0; i < kEquipmentSlots; ++i)
+    equipment[slotName(static_cast<Slot>(i))] = stackJson(p.inventory.equipment[i]);
+  const Vocation& voc = vocations_[p.vocation];
+  int range = p.inventory.weaponRange() > 0 ? p.inventory.weaponRange() : voc.attackRange;
+  sendToPlayer(p, json::serialize(json::object{{"t", "inventory"},
+                                               {"backpack", std::move(backpack)},
+                                               {"equipment", std::move(equipment)},
+                                               {"attack", p.inventory.totalAttack()},
+                                               {"defense", p.inventory.totalDefense()},
+                                               {"magic", p.inventory.totalMagic()},
+                                               {"range", range}}));
+}
+
+void Game::addToGround(Position pos, const ItemType* type, int count, int64_t ownerDbId) {
+  if (!type || count <= 0) return;
+  int64_t now = nowMs();
+  GroundPile& pile = ground_[groundKey(pos)];
+  if (pile.items.empty()) {
+    pile.pos = pos;
+    pile.ownerDbId = ownerDbId;
+    pile.ownerUntil = ownerDbId ? now + kLootOwnerMs : 0;
+  }
+  pile.expires = now + kGroundExpireMs;
+  if (type->stackable) {
+    for (auto& s : pile.items) {
+      if (count == 0) break;
+      if (s.type == type && s.count < Inventory::kMaxStack) {
+        int n = std::min(count, Inventory::kMaxStack - s.count);
+        s.count += n;
+        count -= n;
+      }
+    }
+  }
+  while (count > 0 && pile.items.size() < kMaxPileStacks) {
+    int n = type->stackable ? std::min(count, Inventory::kMaxStack) : 1;
+    pile.items.push_back({type, n});
+    count -= n;
+  }
+}
+
+void Game::processGround(int64_t now) {
+  for (auto it = ground_.begin(); it != ground_.end();) {
+    if (it->second.items.empty() || now >= it->second.expires) it = ground_.erase(it);
+    else ++it;
+  }
+}
+
+void Game::dropLoot(Monster& m, Player* killer) {
+  std::vector<std::string> names;
+  for (const LootEntry& e : m.type->loot) {
+    if (std::uniform_real_distribution<double>(0, 100)(rng_) >= e.chance) continue;
+    int count = random(e.min, e.max);
+    if (count <= 0) continue;
+    addToGround(m.pos, e.type, count, killer ? killer->dbId : 0);
+    names.push_back(itemLabel(e.type, count));
+  }
+  if (!killer) return;
+  std::string text = "Loot de " + m.name + ": ";
+  if (names.empty()) text += "nada.";
+  for (size_t i = 0; i < names.size(); ++i) text += names[i] + (i + 1 < names.size() ? ", " : ".");
+  sendMessage(*killer, text, "loot");
+}
+
+void Game::playerPickup(CreatureId id, Position pos, int index) {
+  Player* p = getPlayer(id);
+  if (!p) return;
+  auto it = ground_.find(groundKey(pos));
+  if (!map_.inBounds(pos) || it == ground_.end() || it->second.items.empty()) return;
+  GroundPile& pile = it->second;
+  if (distance(p->pos, pos) > 1) {
+    sendMessage(*p, "Chegue mais perto para pegar.", "warning");
+    return;
+  }
+  int64_t now = nowMs();
+  if (pile.ownerDbId && pile.ownerDbId != p->dbId && now < pile.ownerUntil) {
+    sendMessage(*p, "Este loot ainda pertence a outro jogador.", "warning");
+    return;
+  }
+
+  bool full = false;
+  auto take = [&](ItemStack& s) {
+    int added = giveItem(*p, s.type, s.count);
+    if (added > 0) sendMessage(*p, "Você pegou " + itemLabel(s.type, added) + ".", "loot");
+    s.count -= added;
+    if (s.count > 0) full = true;
+  };
+  if (index < 0) {
+    for (auto& s : pile.items) take(s);
+  } else if (index < static_cast<int>(pile.items.size())) {
+    take(pile.items[index]);
+  }
+  std::erase_if(pile.items, [](const ItemStack& s) { return s.count <= 0; });
+  if (full) sendMessage(*p, "Sua mochila está cheia.", "warning");
+  if (pile.items.empty()) ground_.erase(it);
+}
+
+void Game::playerDrop(CreatureId id, int slot) {
+  Player* p = getPlayer(id);
+  if (!p || slot < 0 || slot >= Inventory::kBackpackSlots) return;
+  ItemStack& s = p->inventory.backpack[slot];
+  if (s.empty()) return;
+  GroundPile* pile = nullptr;
+  if (auto it = ground_.find(groundKey(p->pos)); it != ground_.end()) pile = &it->second;
+  if (pile && pile->items.size() >= kMaxPileStacks) {
+    sendMessage(*p, "Não há espaço aqui para largar mais itens.", "warning");
+    return;
+  }
+  addToGround(p->pos, s.type, s.count, 0);
+  s.clear();
+  p->inventoryDirty = true;
+}
+
+void Game::playerUnequip(CreatureId id, Slot slot) {
+  Player* p = getPlayer(id);
+  if (!p || slot == Slot::None || slot == Slot::Count) return;
+  ItemStack& s = p->inventory.equipment[static_cast<int>(slot)];
+  if (s.empty()) return;
+  if (p->inventory.add(s.type, s.count) != s.count) {
+    sendMessage(*p, "Sua mochila está cheia.", "warning");
+    return;
+  }
+  s.clear();
+  updateStats(*p);
+  p->inventoryDirty = true;
+}
+
+void Game::playerUseItem(CreatureId id, int slot) {
+  Player* p = getPlayer(id);
+  if (!p || slot < 0 || slot >= Inventory::kBackpackSlots) return;
+  const ItemStack& s = p->inventory.backpack[slot];
+  if (s.empty()) return;
+  if (lua_.onUseItem(p->id, s.type->id, slot)) {
+    p->inventoryDirty = true;
+    return;
+  }
+  if (s.type->equippable()) equip(*p, slot);
+  else if (s.type->usable()) useConsumable(*p, slot);
+  else sendMessage(*p, "Você não pode usar este item.", "warning");
+}
+
+bool Game::equip(Player& p, int slot) {
+  Inventory& inv = p.inventory;
+  const ItemType* t = inv.backpack[slot].type;
+  if (p.level < t->level) {
+    sendMessage(p, "Você precisa do nível " + std::to_string(t->level) + " para usar " + t->name + ".", "warning");
+    return false;
+  }
+  if (!t->vocations.empty() && !t->vocations.count(p.vocation)) {
+    sendMessage(p, "Sua vocação não pode usar " + t->name + ".", "warning");
+    return false;
+  }
+
+  // Arma de duas mãos não combina com escudo.
+  auto& weapon = inv.equipment[static_cast<int>(Slot::Weapon)];
+  auto& shield = inv.equipment[static_cast<int>(Slot::Shield)];
+  ItemStack* conflict = nullptr;
+  if (t->slot == Slot::Weapon && t->twoHanded && !shield.empty()) conflict = &shield;
+  if (t->slot == Slot::Shield && !weapon.empty() && weapon.type->twoHanded) conflict = &weapon;
+
+  auto& target = inv.equipment[static_cast<int>(t->slot)];
+  // Equipáveis nunca empilham: o espaço da mochila recebe o item que estava equipado.
+  // Se ele ficar vazio, sobra um espaço livre para o item em conflito.
+  int freeAfter = inv.freeSlots() + (target.empty() ? 1 : 0);
+  if (conflict && freeAfter < 1) {
+    sendMessage(p, "Libere espaço na mochila para trocar de equipamento.", "warning");
+    return false;
+  }
+  std::swap(target, inv.backpack[slot]);
+  if (conflict) {
+    inv.add(conflict->type, conflict->count);
+    conflict->clear();
+  }
+  updateStats(p);
+  p.inventoryDirty = true;
+  return true;
+}
+
+void Game::useConsumable(Player& p, int slot) {
+  int64_t now = nowMs();
+  if (now - p.lastUse < kUseDelayMs) return;
+  ItemStack& s = p.inventory.backpack[slot];
+  const ItemType* t = s.type;
+  if (t->level > p.level) {
+    sendMessage(p, "Você precisa do nível " + std::to_string(t->level) + " para usar " + t->name + ".", "warning");
+    return;
+  }
+  p.lastUse = now;
+  if (t->heal > 0) heal(p, t->heal);
+  if (t->mana > 0) {
+    p.mana = std::min(p.maxMana, p.mana + t->mana);
+    addEffect(p.pos, "mana", std::to_string(t->mana));
+  }
+  if (--s.count <= 0) s.clear();
+  p.inventoryDirty = true;
 }

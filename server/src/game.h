@@ -10,6 +10,7 @@
 
 #include "common.h"
 #include "database.h"
+#include "item.h"
 #include "map.h"
 
 class Connection;
@@ -24,6 +25,13 @@ struct Vocation {
   int minDamage = 2, maxDamage = 6;
   int attackRange = 1;
   int attackDelay = 1000;
+  std::vector<std::pair<std::string, int>> startItems;
+};
+
+struct LootEntry {
+  const ItemType* type = nullptr;
+  double chance = 0;  // porcentagem
+  int min = 1, max = 1;
 };
 
 struct MonsterType {
@@ -37,6 +45,7 @@ struct MonsterType {
   int attackDelay = 1500;
   int sight = 5;
   bool aggressive = true;
+  std::vector<LootEntry> loot;
 };
 
 struct Creature {
@@ -63,6 +72,9 @@ struct Player : Creature {
   int64_t experience = 0;
   int mana = 0, maxMana = 0;
   int64_t lastRegen = 0;
+  int64_t lastUse = 0;
+  Inventory inventory;
+  bool inventoryDirty = true;
   std::weak_ptr<Connection> connection;
   bool isPlayer() const override { return true; }
 };
@@ -81,6 +93,15 @@ struct Spawn {
   int count = 1;
   int respawnMs = 30000;
   std::vector<int64_t> pending;  // horários de renascimento agendados
+};
+
+// Pilha de itens no chão (loot de monstros ou itens largados).
+struct GroundPile {
+  Position pos;
+  std::vector<ItemStack> items;
+  int64_t expires = 0;
+  int64_t ownerDbId = 0;  // dono temporário do loot (0 = livre)
+  int64_t ownerUntil = 0;
 };
 
 struct Effect {
@@ -105,6 +126,11 @@ class Game {
   void playerMove(CreatureId id, Direction dir);
   void playerSay(CreatureId id, std::string text);
   void playerSetTarget(CreatureId id, CreatureId target);
+  void playerUseItem(CreatureId id, int slot);
+  void playerUnequip(CreatureId id, Slot slot);
+  void playerDrop(CreatureId id, int slot);
+  void playerPickup(CreatureId id, Position pos, int index);
+  std::vector<Database::ItemRow> startItemRows(int vocation) const;
 
   // API usada pelos scripts
   Creature* getCreature(CreatureId id);
@@ -122,6 +148,10 @@ class Game {
   void heal(Creature& c, int amount);
   void addEffect(Position pos, const std::string& kind, const std::string& text = "");
 
+  const ItemType* itemType(const std::string& id) const;
+  int giveItem(Player& p, const ItemType* type, int count);
+  bool takeItem(Player& p, const ItemType* type, int count);
+
   static int64_t experienceForLevel(int level);
 
  private:
@@ -132,6 +162,14 @@ class Game {
   void processSpawns(int64_t now);
   void sendStates();
   void sendState(Player& p);
+  void sendInventory(Player& p);
+  void sendItemCatalog(Connection& conn);
+  void processGround(int64_t now);
+  void addToGround(Position pos, const ItemType* type, int count, int64_t ownerDbId);
+  void dropLoot(Monster& m, Player* killer);
+  bool equip(Player& p, int slot);
+  void useConsumable(Player& p, int slot);
+  int groundKey(Position p) const { return p.y * map_.width() + p.x; }
   void cleanupDead();
 
   bool isOccupied(Position p) const;
@@ -155,7 +193,9 @@ class Game {
   Scripting& lua_;
 
   std::vector<Vocation> vocations_;
+  std::unordered_map<std::string, ItemType> items_;
   std::unordered_map<std::string, MonsterType> monsterTypes_;
+  std::unordered_map<int, GroundPile> ground_;
   std::vector<Spawn> spawns_;
   std::unordered_map<CreatureId, std::unique_ptr<Player>> players_;
   std::unordered_map<CreatureId, std::unique_ptr<Monster>> monsters_;

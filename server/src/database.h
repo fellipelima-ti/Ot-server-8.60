@@ -29,6 +29,12 @@ class Database {
     int y = 0;
   };
 
+  struct ItemRow {
+    int slot = 0;  // 0..19 mochila, 100+ equipamento
+    std::string item;
+    int count = 1;
+  };
+
   Database() = default;
   ~Database();
   Database(const Database&) = delete;
@@ -43,6 +49,8 @@ class Database {
   std::optional<PlayerRow> playerByName(const std::string& name);
   bool createPlayer(PlayerRow& row);
   bool savePlayer(const PlayerRow& row);
+  std::vector<ItemRow> loadItems(int64_t playerId);
+  bool saveItems(int64_t playerId, const std::vector<ItemRow>& items);
 
  private:
   bool exec(const char* sql);

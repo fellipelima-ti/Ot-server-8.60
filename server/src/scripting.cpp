@@ -162,6 +162,43 @@ int l_getOnlinePlayers(lua_State* L) {
   return 1;
 }
 
+int l_addItem(lua_State* L) {
+  Player* p = argPlayer(L, 1);
+  const ItemType* t = g_game->itemType(luaL_checkstring(L, 2));
+  int count = static_cast<int>(luaL_optinteger(L, 3, 1));
+  lua_pushinteger(L, p && t ? g_game->giveItem(*p, t, count) : 0);
+  return 1;
+}
+
+int l_removeItem(lua_State* L) {
+  Player* p = argPlayer(L, 1);
+  const ItemType* t = g_game->itemType(luaL_checkstring(L, 2));
+  int count = static_cast<int>(luaL_optinteger(L, 3, 1));
+  lua_pushboolean(L, p && t && g_game->takeItem(*p, t, count));
+  return 1;
+}
+
+int l_getItemCount(lua_State* L) {
+  Player* p = argPlayer(L, 1);
+  const ItemType* t = g_game->itemType(luaL_checkstring(L, 2));
+  lua_pushinteger(L, p && t ? p->inventory.countOf(t) : 0);
+  return 1;
+}
+
+int l_getItemName(lua_State* L) {
+  if (const ItemType* t = g_game->itemType(luaL_checkstring(L, 1))) {
+    lua_pushstring(L, t->name.c_str());
+    return 1;
+  }
+  return 0;
+}
+
+int l_getMagicBonus(lua_State* L) {
+  Player* p = argPlayer(L, 1);
+  lua_pushinteger(L, p ? p->inventory.totalMagic() : 0);
+  return 1;
+}
+
 int l_getTime(lua_State* L) {
   lua_pushinteger(L, nowMs());
   return 1;
@@ -191,6 +228,9 @@ void Scripting::registerApi() {
       {"getCreaturesInRange", l_getCreaturesInRange},
       {"getOnlinePlayers", l_getOnlinePlayers},
       {"getTime", l_getTime},
+      {"addItem", l_addItem},           {"removeItem", l_removeItem},
+      {"getItemCount", l_getItemCount}, {"getItemName", l_getItemName},
+      {"getMagicBonus", l_getMagicBonus},
   };
   for (const auto& fn : api) lua_register(L_, fn.name, fn.func);
 }
@@ -275,6 +315,19 @@ void Scripting::onDeath(CreatureId cid) {
 
 void Scripting::onLevelUp(CreatureId cid, int level) {
   callEvent("onLevelUp", [&] { lua_pushinteger(L_, cid); lua_pushinteger(L_, level); return 2; }, 0);
+}
+
+bool Scripting::onUseItem(CreatureId cid, const std::string& item, int slot) {
+  if (!callEvent("onUseItem", [&] {
+        lua_pushinteger(L_, cid);
+        lua_pushstring(L_, item.c_str());
+        lua_pushinteger(L_, slot);
+        return 3;
+      }, 1))
+    return false;
+  bool handled = lua_toboolean(L_, -1);
+  lua_pop(L_, 1);
+  return handled;
 }
 
 int64_t luaFieldInt(lua_State* L, int idx, const char* key, int64_t def) {

@@ -46,23 +46,33 @@
         <div class="bar"><div id="bar-hp" class="fill hp"></div><span id="txt-hp"></span></div>
         <div class="bar"><div id="bar-mana" class="fill mana"></div><span id="txt-mana"></span></div>
         <div class="bar"><div id="bar-exp" class="fill exp"></div><span id="txt-exp"></span></div>
-        <p>Nível <strong id="stat-level">1</strong></p>
-        <p>Posição <span id="stat-pos">-</span></p>
-        <h4>Alvo</h4>
-        <p id="stat-target" class="muted">nenhum</p>
-        <h4>Controles</h4>
-        <ul class="help">
-          <li>Setas / WASD: andar</li>
-          <li>Clique: atacar monstro</li>
-          <li>Esc: cancelar alvo</li>
-          <li>Enter: chat e magias</li>
-          <li>!ajuda: comandos</li>
-        </ul>
+        <p class="stats-line">Nível <strong id="stat-level">1</strong> · <span id="stat-pos">-</span></p>
+        <p class="stats-line">Ataque <strong id="stat-atk">0</strong> · Defesa <strong id="stat-def">0</strong> · Magia <strong id="stat-mag">0</strong></p>
+        <p class="stats-line muted">Alvo: <span id="stat-target">nenhum</span></p>
+        <h4>Equipamento</h4>
+        <div id="equipment" class="equipment"></div>
+        <h4>Mochila <small>clique: usar · botão direito: largar</small></h4>
+        <div id="backpack" class="grid"></div>
+        <div id="ground-panel" class="hidden">
+          <h4>No chão <small>Espaço: pegar tudo</small></h4>
+          <div id="ground"></div>
+        </div>
+        <details class="help">
+          <summary>Controles</summary>
+          <ul>
+            <li>Setas / WASD: andar</li>
+            <li>Clique no monstro: atacar · Esc: cancelar</li>
+            <li>Clique na bolsa ao lado ou Espaço: pegar loot</li>
+            <li>Enter: chat e magias · !ajuda: comandos</li>
+          </ul>
+        </details>
         <button id="btn-logout" class="secondary">Sair do jogo</button>
       </aside>
     </div>
   </section>
 
+  <div id="tooltip" class="hidden"></div>
   <script src="game.js"></script>
+  <script src="items.js"></script>
 </body>
 </html>

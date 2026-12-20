@@ -5,7 +5,7 @@ local spells = {
   {
     words = "luz curativa", mana = 20, level = 1, cooldown = 1000,
     cast = function(cid)
-      addHealth(cid, 20 + getLevel(cid) * 2)
+      addHealth(cid, 20 + getLevel(cid) * 2 + getMagicBonus(cid))
       return true
     end,
   },
@@ -18,7 +18,7 @@ local spells = {
         return false, "Você precisa de um alvo a até 5 passos."
       end
       local lvl = getLevel(cid)
-      return doDamage(cid, target, math.random(12, 25) + lvl * 2, "magic")
+      return doDamage(cid, target, math.random(12, 25) + lvl * 2 + getMagicBonus(cid) * 2, "magic")
     end,
   },
   {
@@ -56,7 +56,7 @@ local spells = {
       local hit = 0
       for _, other in ipairs(getCreaturesInRange(x, y, 2)) do
         if not isPlayer(other) then
-          doDamage(cid, other, math.random(20, 40) + getLevel(cid) * 2, "magic")
+          doDamage(cid, other, math.random(20, 40) + getLevel(cid) * 2 + getMagicBonus(cid) * 2, "magic")
           hit = hit + 1
         end
       end
@@ -70,7 +70,7 @@ local spells = {
     words = "bencao", mana = 40, level = 5, cooldown = 2000,
     vocations = { ["Místico"] = true },
     cast = function(cid)
-      addHealth(cid, 60 + getLevel(cid) * 5)
+      addHealth(cid, 60 + getLevel(cid) * 5 + getMagicBonus(cid) * 3)
       return true
     end,
   },

@@ -1,8 +1,8 @@
 # Aurelith Online
 
 MMORPG 2D original no estilo dos servidores clássicos: mundo em tiles visto de cima,
-movimento quadrado a quadrado, vocações, magias faladas no chat, monstros com respawn e
-sistema de níveis. Todo o conteúdo (mapa, criaturas, vocações, magias e gráficos) é próprio.
+movimento quadrado a quadrado, vocações, magias faladas no chat, monstros com respawn,
+itens, equipamento, loot e sistema de níveis. Todo o conteúdo (mapa, criaturas, vocações, magias e gráficos) é próprio.
 
 - **Servidor:** C++20 com Boost.Asio/Beast (HTTP + WebSocket na mesma porta), Lua 5.4 para
   scripts e SQLite para contas e personagens.
@@ -36,7 +36,8 @@ Ctrl+C encerra o servidor e salva todos os jogadores.
 
 ```
 server/src/      código do servidor
-  game.*         ciclo do jogo (100 ms), movimento, combate, IA, spawns, experiência
+  game.*         ciclo do jogo (100 ms), movimento, combate, IA, spawns, experiência, loot
+  item.*         tipos de item, mochila e equipamento
   network.*      HTTP (arquivos do cliente) e WebSocket (protocolo JSON do jogo)
   scripting.*    ponte com Lua: API do jogo e eventos
   database.*     SQLite: contas e personagens
@@ -44,11 +45,12 @@ server/src/      código do servidor
   crypto.*       senhas com PBKDF2-SHA256 e sal
 data/
   config.lua     porta, taxa de experiência, vocações
-  monsters.lua   tipos de monstro e áreas de spawn
+  items.lua      catálogo de itens (armas, armaduras, poções, materiais)
+  monsters.lua   tipos de monstro, tabelas de loot e áreas de spawn
   world.txt      mapa 128x128 (gerado por tools/genmap.py)
   lib/core.lua   despachante de eventos (registerEvent)
   scripts/       eventos, magias e comandos (todo .lua aqui é carregado)
-client/          index.html, style.css, game.js
+client/          index.html, style.css, game.js, items.js (ícones e painéis de itens)
 tools/genmap.py  gerador do mapa
 ```
 
@@ -59,6 +61,10 @@ tools/genmap.py  gerador do mapa
 | Andar | Setas ou WASD |
 | Atacar | Clique no monstro (clique de novo ou Esc cancela) |
 | Falar / magias | Enter, digite e Enter |
+| Usar ou equipar item | Clique no item da mochila |
+| Desequipar | Clique no item equipado |
+| Largar item | Botão direito no item da mochila |
+| Pegar loot | Clique na bolsa ao lado, no painel "No chão" ou Espaço |
 
 Comandos: `!ajuda`, `!online`, `!pos`, `!templo`, `!magias`.
 
@@ -80,6 +86,22 @@ Ao redor: coelhos e ratos perto da cidade, lobos na floresta oeste, javalis na f
 aranhas na floresta norte, o acampamento goblin a leste e esqueletos nas montanhas do nordeste,
 onde vive o Golem de Pedra.
 
+### Itens e loot
+
+São 41 itens: armas para cada vocação (espadas, machado e maça para o Guardião, arcos de
+duas mãos para o Patrulheiro, cajados e varinhas com bônus mágico para Arcanista e Místico),
+escudos, elmos, armaduras, calças, botas, poções de vida e mana, comida e materiais de monstro.
+
+- O personagem nasce com o equipamento da vocação, poções e 20 moedas de ouro.
+- Equipamento: cabeça, corpo, pernas, pés, arma e escudo. A mochila tem 20 espaços e os
+  itens empilháveis juntam até 100.
+- O ataque da arma soma ao dano, a defesa reduz o dano recebido dos monstros e o bônus de
+  magia aumenta o dano e a cura das magias. Arcos dão o alcance do ataque.
+- Itens podem exigir nível mínimo e vocação. Arma de duas mãos não combina com escudo.
+- Ao morrer, o monstro deixa o loot no chão, reservado por 15 segundos para quem matou.
+  Itens no chão somem depois de 2 minutos.
+- Ao morrer, o jogador não perde itens (por enquanto).
+
 Ao morrer, o jogador perde 10% da experiência e volta ao templo.
 A experiência total para o nível N é `100 × (N−1)²`.
 
@@ -88,7 +110,10 @@ A experiência total para o nível N é `100 × (N−1)²`.
 - **Mapa:** edite `data/world.txt` à mão ou mude `tools/genmap.py` e rode
   `python3 tools/genmap.py`. A legenda dos pisos está no topo do gerador e em `server/src/map.h`.
   O mapa precisa de exatamente um piso de templo `S`.
-- **Monstros e spawns:** `data/monsters.lua`.
+- **Itens:** `data/items.lua` (não renomeie o `id` de um item que já está com jogadores).
+- **Monstros, loot e spawns:** `data/monsters.lua`. Cada entrada de `loot` tem `item`,
+  `chance` (em %) e `min`/`max`.
+- **Itens iniciais:** `startItems` de cada vocação em `data/config.lua`.
 - **Vocações:** `data/config.lua` (não mude a ordem depois de criar personagens).
 - **Scripts:** crie um arquivo em `data/scripts/` e use `registerEvent`:
 
@@ -101,25 +126,30 @@ registerEvent("say", function(cid, text)
 end)
 ```
 
-Eventos: `login`, `logout`, `say`, `move`, `kill`, `death`, `levelup`.
+Eventos: `login`, `logout`, `say`, `move`, `kill`, `death`, `levelup`, `useitem`
+(devolva `true` para substituir o uso padrão do item).
 
 API Lua: `sendMessage`, `broadcast`, `getName`, `isPlayer`, `getPosition`, `teleport`,
 `getTemplePosition`, `getLevel`, `getVocation`, `getHealth`, `getMana`, `addHealth`, `addMana`,
 `getTarget`, `doDamage`, `sendEffect`, `getDistance`, `getCreaturesInRange`, `getOnlinePlayers`,
-`getTime`, além de `checkCooldown` (em `lib/core.lua`).
+`getTime`, `addItem`, `removeItem`, `getItemCount`, `getItemName`, `getMagicBonus`,
+além de `checkCooldown` (em `lib/core.lua`).
 
 ## Protocolo
 
 O cliente conecta em `ws://host:7171/ws` e troca mensagens JSON com o campo `t`:
 
 - Cliente → servidor: `register`, `login`, `create_char`, `enter`, `move` (`dir`: n/e/s/w),
-  `say`, `target` (`id`, 0 cancela), `logout`, `logout_account`.
-- Servidor → cliente: `error`, `chars`, `map`, `enter`, `state` (a cada 100 ms: você,
-  criaturas visíveis e efeitos), `msg`.
+  `say`, `target` (`id`, 0 cancela), `use` (`slot`), `unequip` (`slot`: head, body, legs, feet,
+  weapon, shield), `drop` (`slot`), `pickup` (`x`, `y`, `index`; -1 pega tudo), `logout`,
+  `logout_account`.
+- Servidor → cliente: `error`, `chars`, `map`, `items` (catálogo), `enter`, `inventory`,
+  `state` (a cada 100 ms: você, criaturas visíveis, efeitos, itens no chão e o loot ao seu
+  alcance), `msg`.
 
 O servidor decide tudo: movimento, alcance, dano e recarga das magias são validados nele.
 
 ## Próximos passos
 
-Itens e inventário, loot, NPCs com loja e diálogo, quests, casas, guilds, party, PvP opcional,
+NPCs com loja e diálogo (os itens já têm `value` para isso), quests, casas, guilds, party, PvP opcional,
 contas de administrador e mapas com vários andares.

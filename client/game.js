@@ -22,6 +22,7 @@ const state = {
   keys: new Set(),
   lastMoveSent: 0,
   camera: { x: 0, y: 0 },
+  ground: [],
 };
 
 // ---------------------------------------------------------------------------
@@ -80,6 +81,7 @@ function handleMessage(m) {
       $("stat-name").textContent = m.name;
       $("stat-voc").textContent = m.vocation;
       $("chat-log").innerHTML = "";
+      itemState.nearbySig = "";
       showScreen("game");
       canvas.focus();
       break;
@@ -88,6 +90,14 @@ function handleMessage(m) {
       break;
     case "msg":
       onChatMessage(m);
+      break;
+    case "items":
+      itemState.defs = m.list;
+      iconCanvases.clear();
+      iconUrls.clear();
+      break;
+    case "inventory":
+      renderInventory(m);
       break;
   }
 }
@@ -186,6 +196,8 @@ function applyState(m) {
   for (const id of [...state.creatures.keys()]) if (!seen.has(id)) state.creatures.delete(id);
 
   for (const e of m.effects) state.effects.push({ ...e, start: now });
+  state.ground = m.ground;
+  renderNearby(m.nearby);
   updateSidePanel();
 }
 
@@ -258,6 +270,11 @@ document.addEventListener("keydown", (e) => {
     send({ t: "target", id: 0 });
     return;
   }
+  if (e.key === " ") {
+    pickupAll();
+    e.preventDefault();
+    return;
+  }
   if (KEY_DIRS[e.key]) {
     state.keys.add(KEY_DIRS[e.key]);
     e.preventDefault();
@@ -279,6 +296,12 @@ canvas.addEventListener("mousedown", (e) => {
   for (const c of state.creatures.values()) {
     if (!c.player && Math.round(c.rx) === tx && Math.round(c.ry) === ty) {
       send({ t: "target", id: c.id === state.you.target ? 0 : c.id });
+      return;
+    }
+  }
+  for (const g of state.ground) {
+    if (g.x === tx && g.y === ty) {
+      send({ t: "pickup", x: tx, y: ty, index: -1 });
       return;
     }
   }
@@ -529,6 +552,7 @@ function drawCreature(c, sx, sy, isTarget, time) {
 const EFFECT_COLORS = {
   hit: "#ff5c5c", magic: "#6bb7ff", arrow: "#ffd36b", heal: "#7ee081", levelup: "#ffd700",
   cast: "#c9a7ff", death: "#aaaaaa", teleport: "#9fe8ff", poff: "#bbbbbb", spark: "#6bb7ff",
+  block: "#d0d0d0", mana: "#6b9bff",
 };
 
 function drawEffect(e, sx, sy, age) {
@@ -542,6 +566,13 @@ function drawEffect(e, sx, sy, age) {
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(cx, cy, 4 + t * 14, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (e.kind === "block") {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 7, cy - 8); ctx.lineTo(cx + 7, cy - 8); ctx.lineTo(cx + 6, cy + 2); ctx.lineTo(cx, cy + 8);
+    ctx.lineTo(cx - 6, cy + 2); ctx.closePath();
     ctx.stroke();
   } else if (e.kind === "magic") {
     ctx.fillStyle = color;
@@ -589,6 +620,8 @@ function render(time) {
       ctx.drawImage(tileImage(tileAt(x, y), x, y, time), sx, sy);
     }
   }
+
+  drawGroundItems(toScreen);
 
   const sorted = [...state.creatures.values()].sort((a, b) => a.ry - b.ry);
   for (const c of sorted) {

@@ -94,7 +94,13 @@ bool Database::open(const std::string& path) {
              "  health INTEGER NOT NULL,"
              "  mana INTEGER NOT NULL,"
              "  pos_x INTEGER NOT NULL,"
-             "  pos_y INTEGER NOT NULL);");
+             "  pos_y INTEGER NOT NULL);"
+             "CREATE TABLE IF NOT EXISTS player_items ("
+             "  player_id INTEGER NOT NULL REFERENCES players(id) ON DELETE CASCADE,"
+             "  slot INTEGER NOT NULL,"
+             "  item TEXT NOT NULL,"
+             "  count INTEGER NOT NULL DEFAULT 1,"
+             "  PRIMARY KEY (player_id, slot));");
 }
 
 std::optional<Database::Account> Database::findAccount(const std::string& name) {
@@ -162,4 +168,31 @@ bool Database::savePlayer(const PlayerRow& r) {
     LOG("savePlayer: " << e.what());
     return false;
   }
+}
+
+std::vector<Database::ItemRow> Database::loadItems(int64_t playerId) {
+  std::vector<ItemRow> out;
+  Stmt s(db_, "SELECT slot, item, count FROM player_items WHERE player_id = ? ORDER BY slot");
+  s.bind(1, playerId);
+  while (s.step()) out.push_back({static_cast<int>(s.i64(0)), s.text(1), static_cast<int>(s.i64(2))});
+  return out;
+}
+
+bool Database::saveItems(int64_t playerId, const std::vector<ItemRow>& items) {
+  if (!exec("BEGIN")) return false;
+  try {
+    Stmt del(db_, "DELETE FROM player_items WHERE player_id = ?");
+    del.bind(1, playerId);
+    del.step();
+    for (const auto& it : items) {
+      Stmt ins(db_, "INSERT INTO player_items (player_id, slot, item, count) VALUES (?, ?, ?, ?)");
+      ins.bind(1, playerId).bind(2, int64_t{it.slot}).bind(3, it.item).bind(4, int64_t{it.count});
+      ins.step();
+    }
+  } catch (const std::exception& e) {
+    LOG("saveItems: " << e.what());
+    exec("ROLLBACK");
+    return false;
+  }
+  return exec("COMMIT");
 }

@@ -33,6 +33,7 @@ class Scripting {
   void onKill(CreatureId cid, const std::string& monsterName);
   void onDeath(CreatureId cid);
   void onLevelUp(CreatureId cid, int level);
+  bool onUseItem(CreatureId cid, const std::string& item, int slot);
 
  private:
   // Empilha a função global `name`, chama pushArgs (que devolve o nº de argumentos)
