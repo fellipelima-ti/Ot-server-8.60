@@ -26,6 +26,7 @@ struct ItemType {
   std::set<int> vocations;     // vazio = todas
   int heal = 0, mana = 0;      // efeito ao usar
   int64_t value = 0;           // preço base (lojas)
+  int maxStack = 100;          // limite por espaço (itens empilháveis)
 
   bool equippable() const { return slot != Slot::None; }
   bool usable() const { return heal > 0 || mana > 0; }
@@ -41,7 +42,7 @@ struct ItemStack {
 class Inventory {
  public:
   static constexpr int kBackpackSlots = 20;
-  static constexpr int kMaxStack = 100;
+  static constexpr int kMaxStack = 100;  // limite padrão de uma pilha
 
   std::array<ItemStack, kBackpackSlots> backpack;
   std::array<ItemStack, kEquipmentSlots> equipment;

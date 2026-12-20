@@ -34,6 +34,8 @@ class Scripting {
   void onDeath(CreatureId cid);
   void onLevelUp(CreatureId cid, int level);
   bool onUseItem(CreatureId cid, const std::string& item, int slot);
+  bool onNpcHear(CreatureId npc, CreatureId cid, const std::string& text);
+  void onNpcThink(CreatureId npc);
 
  private:
   // Empilha a função global `name`, chama pushArgs (que devolve o nº de argumentos)

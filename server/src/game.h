@@ -61,6 +61,7 @@ struct Creature {
 
   virtual ~Creature() = default;
   virtual bool isPlayer() const = 0;
+  virtual bool isNpc() const { return false; }
   bool alive() const { return health > 0; }
 };
 
@@ -73,6 +74,7 @@ struct Player : Creature {
   int mana = 0, maxMana = 0;
   int64_t lastRegen = 0;
   int64_t lastUse = 0;
+  CreatureId shopNpc = 0;  // loja aberta no momento
   Inventory inventory;
   bool inventoryDirty = true;
   std::weak_ptr<Connection> connection;
@@ -93,6 +95,25 @@ struct Spawn {
   int count = 1;
   int respawnMs = 30000;
   std::vector<int64_t> pending;  // horários de renascimento agendados
+};
+
+struct NpcShopEntry {
+  const ItemType* type = nullptr;
+  int64_t buy = 0;   // preço que o jogador paga (0 = não vende)
+  int64_t sell = 0;  // preço que o NPC paga ao jogador (0 = não compra)
+};
+
+struct Npc : Creature {
+  Position home;
+  int radius = 2;
+  std::string color;
+  std::string shape;
+  std::vector<NpcShopEntry> shop;
+  int64_t nextWander = 0;
+  int64_t busyUntil = 0;  // conversando: não anda
+  int64_t nextThink = 0;
+  bool isPlayer() const override { return false; }
+  bool isNpc() const override { return true; }
 };
 
 // Pilha de itens no chão (loot de monstros ou itens largados).
@@ -124,18 +145,26 @@ class Game {
   void leaveGame(CreatureId id);
   bool isOnline(const std::string& name) const;
   void playerMove(CreatureId id, Direction dir);
-  void playerSay(CreatureId id, std::string text);
+  void playerSay(CreatureId id, std::string text, CreatureId onlyNpc = 0);
   void playerSetTarget(CreatureId id, CreatureId target);
   void playerUseItem(CreatureId id, int slot);
   void playerUnequip(CreatureId id, Slot slot);
   void playerDrop(CreatureId id, int slot);
   void playerPickup(CreatureId id, Position pos, int index);
+  void playerTalk(CreatureId id, CreatureId npcId);
+  void playerBuy(CreatureId id, CreatureId npcId, const std::string& item, int count);
+  void playerSell(CreatureId id, CreatureId npcId, const std::string& item, int count);
+  void playerCloseShop(CreatureId id);
   std::vector<Database::ItemRow> startItemRows(int vocation) const;
 
   // API usada pelos scripts
   Creature* getCreature(CreatureId id);
   Player* getPlayer(CreatureId id);
   Monster* getMonster(CreatureId id);
+  Npc* getNpc(CreatureId id);
+  void npcSay(Npc& npc, const std::string& text, Player* listener);
+  bool openShop(Npc& npc, Player& p);
+  void closeShop(Player& p);
   const std::vector<Vocation>& vocations() const { return vocations_; }
   std::vector<Player*> onlinePlayers();
   std::vector<CreatureId> creaturesInRange(Position center, int radius);
@@ -160,6 +189,8 @@ class Game {
   void processPlayers(int64_t now);
   void processMonsters(int64_t now);
   void processSpawns(int64_t now);
+  void processNpcs(int64_t now);
+  bool loadNpcs();
   void sendStates();
   void sendState(Player& p);
   void sendInventory(Player& p);
@@ -199,10 +230,13 @@ class Game {
   std::vector<Spawn> spawns_;
   std::unordered_map<CreatureId, std::unique_ptr<Player>> players_;
   std::unordered_map<CreatureId, std::unique_ptr<Monster>> monsters_;
+  std::unordered_map<CreatureId, std::unique_ptr<Npc>> npcs_;
+  const ItemType* currency_ = nullptr;
   std::vector<Effect> effects_;
 
   CreatureId nextPlayerId_ = 0x10000000;
   CreatureId nextMonsterId_ = 0x40000000;
+  CreatureId nextNpcId_ = 0x20000000;
   double expRate_ = 1.0;
   int64_t saveIntervalMs_ = 5 * 60 * 1000;
   int64_t lastSave_ = 0;

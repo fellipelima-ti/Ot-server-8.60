@@ -2,7 +2,7 @@
 
 MMORPG 2D original no estilo dos servidores clássicos: mundo em tiles visto de cima,
 movimento quadrado a quadrado, vocações, magias faladas no chat, monstros com respawn,
-itens, equipamento, loot e sistema de níveis. Todo o conteúdo (mapa, criaturas, vocações, magias e gráficos) é próprio.
+itens, equipamento, loot, NPCs com conversa e lojas, e sistema de níveis. Todo o conteúdo (mapa, criaturas, vocações, magias e gráficos) é próprio.
 
 - **Servidor:** C++20 com Boost.Asio/Beast (HTTP + WebSocket na mesma porta), Lua 5.4 para
   scripts e SQLite para contas e personagens.
@@ -46,11 +46,13 @@ server/src/      código do servidor
 data/
   config.lua     porta, taxa de experiência, vocações
   items.lua      catálogo de itens (armas, armaduras, poções, materiais)
+  npcs.lua       NPCs: posição, falas, palavras-chave e lojas
   monsters.lua   tipos de monstro, tabelas de loot e áreas de spawn
   world.txt      mapa 128x128 (gerado por tools/genmap.py)
   lib/core.lua   despachante de eventos (registerEvent)
+  lib/npc.lua    sistema de conversa dos NPCs
   scripts/       eventos, magias e comandos (todo .lua aqui é carregado)
-client/          index.html, style.css, game.js, items.js (ícones e painéis de itens)
+client/          index.html, style.css, game.js, items.js (ícones e painéis de itens), shop.js (lojas)
 tools/genmap.py  gerador do mapa
 ```
 
@@ -65,6 +67,8 @@ tools/genmap.py  gerador do mapa
 | Desequipar | Clique no item equipado |
 | Largar item | Botão direito no item da mochila |
 | Pegar loot | Clique na bolsa ao lado, no painel "No chão" ou Espaço |
+| Falar com NPC | Clique no NPC (nome azul) ou diga `oi` perto dele |
+| Fechar loja | Esc ou × |
 
 Comandos: `!ajuda`, `!online`, `!pos`, `!templo`, `!magias`.
 
@@ -85,6 +89,25 @@ A cidade de Aurelith fica no centro, com o templo onde os jogadores nascem e ren
 Ao redor: coelhos e ratos perto da cidade, lobos na floresta oeste, javalis na floresta sul,
 aranhas na floresta norte, o acampamento goblin a leste e esqueletos nas montanhas do nordeste,
 onde vive o Golem de Pedra.
+
+### NPCs e lojas
+
+A cidade tem 7 NPCs. Diga `oi` perto de um deles (ou clique nele), pergunte por palavras-chave,
+diga `loja` para abrir a janela de compra e venda e `tchau` para encerrar. A conversa acaba
+sozinha se você se afastar mais de 4 quadrados ou ficar 1 minuto em silêncio.
+
+| NPC | Onde | O que faz |
+|-----|------|-----------|
+| Nerya | Templo | Sacerdotisa: `cura` recupera a vida até o nível 20 |
+| Bram | Praça | Mercador: compra materiais de monstros, vende o básico |
+| Aldo | Forja (oeste) | Ferreiro: armas e armaduras de Guardião e Patrulheiro |
+| Ilsa | Casa a noroeste | Alquimista: poções, cajados, varinhas e mantos |
+| Tobias | Casa a leste | Arqueiro: arcos; compra peles de lobo |
+| Marta | Taverna (sudeste) | Carne assada e `rumores` |
+| Orin | Portão sul | Guarda: dicas sobre cada região (`monstros`) |
+
+As moedas de ouro empilham até 10.000. O servidor confere cada compra e venda: moedas,
+espaço na mochila, se a loja está aberta e a distância até o NPC. A loja fecha se você se afastar.
 
 ### Itens e loot
 
@@ -114,6 +137,11 @@ A experiência total para o nível N é `100 × (N−1)²`.
 - **Monstros, loot e spawns:** `data/monsters.lua`. Cada entrada de `loot` tem `item`,
   `chance` (em %) e `min`/`max`.
 - **Itens iniciais:** `startItems` de cada vocação em `data/config.lua`.
+- **NPCs:** `data/npcs.lua`. Cada NPC tem posição, `radius` (quanto anda), falas
+  (`greeting`, `farewell`, `shopText`, `unknown`), `keywords` (palavra → resposta) e `shop`
+  (`item`, `buy` = preço que o jogador paga, `sell` = preço que o NPC paga). Para falas
+  especiais, use `onSay(npc, cid, mensagem)` e responda com `npcReply(npc, texto, cid)`.
+  Nas falas, `|JOGADOR|` vira o nome de quem conversa.
 - **Vocações:** `data/config.lua` (não mude a ordem depois de criar personagens).
 - **Scripts:** crie um arquivo em `data/scripts/` e use `registerEvent`:
 
@@ -133,6 +161,7 @@ API Lua: `sendMessage`, `broadcast`, `getName`, `isPlayer`, `getPosition`, `tele
 `getTemplePosition`, `getLevel`, `getVocation`, `getHealth`, `getMana`, `addHealth`, `addMana`,
 `getTarget`, `doDamage`, `sendEffect`, `getDistance`, `getCreaturesInRange`, `getOnlinePlayers`,
 `getTime`, `addItem`, `removeItem`, `getItemCount`, `getItemName`, `getMagicBonus`,
+`isNpc`, `npcSay`, `openShop`, `closeShop`,
 além de `checkCooldown` (em `lib/core.lua`).
 
 ## Protocolo
@@ -141,15 +170,15 @@ O cliente conecta em `ws://host:7171/ws` e troca mensagens JSON com o campo `t`:
 
 - Cliente → servidor: `register`, `login`, `create_char`, `enter`, `move` (`dir`: n/e/s/w),
   `say`, `target` (`id`, 0 cancela), `use` (`slot`), `unequip` (`slot`: head, body, legs, feet,
-  weapon, shield), `drop` (`slot`), `pickup` (`x`, `y`, `index`; -1 pega tudo), `logout`,
-  `logout_account`.
+  weapon, shield), `drop` (`slot`), `pickup` (`x`, `y`, `index`; -1 pega tudo), `talk` (`id`
+  do NPC), `buy` e `sell` (`npc`, `item`, `count`), `close_shop`, `logout`, `logout_account`.
 - Servidor → cliente: `error`, `chars`, `map`, `items` (catálogo), `enter`, `inventory`,
   `state` (a cada 100 ms: você, criaturas visíveis, efeitos, itens no chão e o loot ao seu
-  alcance), `msg`.
+  alcance), `msg` (`kind` "npc" para falas de NPC), `shop`, `shop_close`.
 
 O servidor decide tudo: movimento, alcance, dano e recarga das magias são validados nele.
 
 ## Próximos passos
 
-NPCs com loja e diálogo (os itens já têm `value` para isso), quests, casas, guilds, party, PvP opcional,
+Cidades completas originais (depot, casas, mais regiões), quests, guilds, party, PvP opcional,
 contas de administrador e mapas com vários andares.

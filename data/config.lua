@@ -9,6 +9,7 @@ mapFile = "data/world.txt"
 
 experienceRate = 1.0        -- multiplicador de experiência
 saveIntervalMinutes = 5     -- salvamento automático dos jogadores
+currencyItem = "moeda_ouro" -- item usado como dinheiro nas lojas
 
 -- Vocações (startItems: itens com que o personagem nasce; os equipáveis já vêm vestidos).
 -- A ordem define o id gravado no banco: não reordene depois de criar personagens.

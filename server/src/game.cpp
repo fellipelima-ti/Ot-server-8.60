@@ -14,6 +14,7 @@ constexpr int kTickMs = 100;
 constexpr int kViewX = 8;  // alcance de visão enviado ao cliente
 constexpr int kViewY = 6;
 constexpr int kChatRange = 9;
+constexpr int kNpcRange = 4;  // distância para conversar e negociar
 
 const char* directionName(Direction d) {
   switch (d) {
@@ -118,6 +119,7 @@ bool Game::loadData(const std::string& dataDir) {
       t.heal = static_cast<int>(luaFieldInt(L, -1, "heal", 0));
       t.mana = static_cast<int>(luaFieldInt(L, -1, "mana", 0));
       t.value = luaFieldInt(L, -1, "value", 0);
+      t.maxStack = std::max(1, static_cast<int>(luaFieldInt(L, -1, "maxStack", Inventory::kMaxStack)));
       if (t.slot != Slot::None) t.stackable = false;
       lua_getfield(L, -1, "vocations");
       if (lua_istable(L, -1)) {
@@ -206,7 +208,20 @@ bool Game::loadData(const std::string& dataDir) {
   }
   lua_pop(L, 1);
 
-  if (!lua_.runFile(dataDir + "/lib/core.lua")) return false;
+  std::string currency = lua_.getString("currencyItem", "moeda_ouro");
+  currency_ = itemType(currency);
+  if (!currency_) LOG("Aviso: item de moeda '" << currency << "' não existe; lojas desativadas.");
+
+  if (!lua_.runFile(dataDir + "/npcs.lua") || !loadNpcs()) return false;
+
+  // Bibliotecas (data/lib) e depois scripts (data/scripts), em ordem alfabética.
+  std::vector<std::filesystem::path> libs;
+  for (auto& entry : std::filesystem::directory_iterator(dataDir + "/lib"))
+    if (entry.path().extension() == ".lua") libs.push_back(entry.path());
+  std::sort(libs.begin(), libs.end());
+  for (auto& path : libs)
+    if (!lua_.runFile(path.string())) return false;
+
   std::vector<std::filesystem::path> scripts;
   for (auto& entry : std::filesystem::directory_iterator(dataDir + "/scripts"))
     if (entry.path().extension() == ".lua") scripts.push_back(entry.path());
@@ -220,7 +235,8 @@ bool Game::loadData(const std::string& dataDir) {
       if (spawnMonster(i)) ++spawned;
       else spawns_[i].pending.push_back(nowMs() + spawns_[i].respawnMs);
 
-  LOG(vocations_.size() << " vocações, " << items_.size() << " itens, " << monsterTypes_.size() << " tipos de monstro, " << spawned
+  LOG(vocations_.size() << " vocações, " << items_.size() << " itens, " << npcs_.size() << " NPCs, "
+                        << monsterTypes_.size() << " tipos de monstro, " << spawned
                         << " monstros no mapa, " << scripts.size() << " scripts.");
   return true;
 }
@@ -248,6 +264,7 @@ void Game::tick() {
   processPlayers(now);
   processMonsters(now);
   processSpawns(now);
+  processNpcs(now);
   processGround(now);
   cleanupDead();
   sendStates();
@@ -275,6 +292,10 @@ void Game::processPlayers(int64_t now) {
     const Vocation& voc = vocations_[p.vocation];
 
     if (p.inventoryDirty) sendInventory(p);
+    if (p.shopNpc) {
+      Npc* npc = getNpc(p.shopNpc);
+      if (!npc || distance(npc->pos, p.pos) > kNpcRange) closeShop(p);
+    }
 
     if (now - p.lastRegen >= regenIntervalMs_) {
       p.lastRegen = now;
@@ -450,6 +471,7 @@ void Game::sendState(Player& p) {
     o["dir"] = directionName(c.dir);
     o["hp"] = c.maxHealth > 0 ? (c.health * 100) / c.maxHealth : 0;
     o["player"] = player;
+    o["npc"] = c.isNpc();
     o["color"] = color;
     o["shape"] = shape;
     o["speed"] = c.moveDelay;
@@ -457,6 +479,7 @@ void Game::sendState(Player& p) {
   };
   for (auto& [id, other] : players_) addCreature(*other, true, vocations_[other->vocation].color, "human");
   for (auto& [id, m] : monsters_) addCreature(*m, false, m->type->color, m->type->shape);
+  for (auto& [id, n] : npcs_) addCreature(*n, false, n->color, n->shape);
 
   json::array effects;
   for (const Effect& e : effects_) {
@@ -643,7 +666,7 @@ bool Game::moveCreature(Creature& c, Direction dir, int64_t now) {
   return true;
 }
 
-void Game::playerSay(CreatureId id, std::string text) {
+void Game::playerSay(CreatureId id, std::string text, CreatureId onlyNpc) {
   Player* p = getPlayer(id);
   if (!p) return;
   auto notSpace = [](unsigned char ch) { return !std::isspace(ch); };
@@ -654,12 +677,24 @@ void Game::playerSay(CreatureId id, std::string text) {
   if (text.empty()) return;
   if (text.size() > 255) text.resize(255);
 
-  if (lua_.onSay(p->id, text)) return;
+  if (!onlyNpc && lua_.onSay(p->id, text)) return;
 
   std::string msg = json::serialize(json::object{
       {"t", "msg"}, {"kind", "say"}, {"from", p->name}, {"fromId", p->id}, {"text", text}});
   for (auto& [oid, other] : players_)
     if (distance(other->pos, p->pos) <= kChatRange) sendToPlayer(*other, msg);
+
+  // NPCs ao alcance ouvem, do mais próximo ao mais distante; o primeiro que responder encerra.
+  std::vector<Npc*> listeners;
+  for (auto& [nid, n] : npcs_)
+    if ((!onlyNpc || nid == onlyNpc) && distance(n->pos, p->pos) <= kNpcRange) listeners.push_back(n.get());
+  std::sort(listeners.begin(), listeners.end(),
+            [&](Npc* a, Npc* b) { return distance(a->pos, p->pos) < distance(b->pos, p->pos); });
+  CreatureId speaker = p->id;
+  for (Npc* n : listeners) {
+    if (lua_.onNpcHear(n->id, speaker, text)) break;
+    if (!getPlayer(speaker)) break;
+  }
 }
 
 void Game::playerSetTarget(CreatureId id, CreatureId target) {
@@ -683,6 +718,7 @@ void Game::playerSetTarget(CreatureId id, CreatureId target) {
 
 bool Game::canAttack(const Creature& attacker, const Creature& target) const {
   if (!attacker.alive() || !target.alive() || &attacker == &target) return false;
+  if (attacker.isNpc() || target.isNpc()) return false;
   // Sem PvP por enquanto: jogadores só atacam monstros e vice-versa.
   return attacker.isPlayer() != target.isPlayer();
 }
@@ -771,6 +807,7 @@ void Game::updateStats(Player& p) {
 
 Creature* Game::getCreature(CreatureId id) {
   if (Player* p = getPlayer(id)) return p;
+  if (Npc* n = getNpc(id)) return n;
   return getMonster(id);
 }
 
@@ -813,6 +850,8 @@ bool Game::isOccupied(Position pos) const {
     if (p->pos == pos) return true;
   for (auto& [id, m] : monsters_)
     if (m->alive() && m->pos == pos) return true;
+  for (auto& [id, n] : npcs_)
+    if (n->pos == pos) return true;
   return false;
 }
 
@@ -940,15 +979,15 @@ void Game::addToGround(Position pos, const ItemType* type, int count, int64_t ow
   if (type->stackable) {
     for (auto& s : pile.items) {
       if (count == 0) break;
-      if (s.type == type && s.count < Inventory::kMaxStack) {
-        int n = std::min(count, Inventory::kMaxStack - s.count);
+      if (s.type == type && s.count < type->maxStack) {
+        int n = std::min(count, type->maxStack - s.count);
         s.count += n;
         count -= n;
       }
     }
   }
   while (count > 0 && pile.items.size() < kMaxPileStacks) {
-    int n = type->stackable ? std::min(count, Inventory::kMaxStack) : 1;
+    int n = type->stackable ? std::min(count, type->maxStack) : 1;
     pile.items.push_back({type, n});
     count -= n;
   }
@@ -1108,4 +1147,185 @@ void Game::useConsumable(Player& p, int slot) {
   }
   if (--s.count <= 0) s.clear();
   p.inventoryDirty = true;
+}
+
+// ---------------------------------------------------------------------------
+// NPCs e lojas
+// ---------------------------------------------------------------------------
+
+bool Game::loadNpcs() {
+  lua_State* L = lua_.state();
+  lua_getglobal(L, "npcs");
+  if (!lua_istable(L, -1)) {
+    lua_pop(L, 1);
+    return true;
+  }
+  for (lua_Integer i = 1; i <= static_cast<lua_Integer>(lua_rawlen(L, -1)); ++i) {
+    lua_rawgeti(L, -1, i);
+    auto n = std::make_unique<Npc>();
+    n->id = nextNpcId_++;
+    n->name = luaFieldString(L, -1, "name", "");
+    n->color = luaFieldString(L, -1, "color", "#d0b080");
+    n->shape = luaFieldString(L, -1, "shape", "human");
+    n->radius = static_cast<int>(luaFieldInt(L, -1, "radius", 2));
+    n->home = {static_cast<int>(luaFieldInt(L, -1, "x", 0)), static_cast<int>(luaFieldInt(L, -1, "y", 0))};
+    n->moveDelay = static_cast<int>(luaFieldInt(L, -1, "moveDelay", 500));
+    n->health = n->maxHealth = 100;
+
+    lua_getfield(L, -1, "shop");
+    if (lua_istable(L, -1)) {
+      for (lua_Integer j = 1; j <= static_cast<lua_Integer>(lua_rawlen(L, -1)); ++j) {
+        lua_rawgeti(L, -1, j);
+        std::string id = luaFieldString(L, -1, "item", "");
+        NpcShopEntry e{itemType(id), luaFieldInt(L, -1, "buy", 0), luaFieldInt(L, -1, "sell", 0)};
+        if (!e.type) LOG("Loja de " << n->name << ": item desconhecido '" << id << "'");
+        else if (e.type == currency_) LOG("Loja de " << n->name << ": a moeda não pode ser negociada");
+        else n->shop.push_back(e);
+        lua_pop(L, 1);
+      }
+    }
+    lua_pop(L, 1);
+
+    bool unique = true;
+    for (auto& [oid, other] : npcs_)
+      if (other->name == n->name) unique = false;
+    Position pos;
+    if (n->name.empty() || !unique) {
+      LOG("NPC sem nome ou com nome repetido ignorado: '" << n->name << "'");
+    } else if (!findFreeTile(n->home, 3, pos, false)) {
+      LOG("NPC " << n->name << " sem lugar livre perto de " << n->home.x << "," << n->home.y);
+    } else {
+      if (!(pos == n->home)) LOG("NPC " << n->name << " movido para " << pos.x << "," << pos.y);
+      n->pos = n->home = pos;
+      n->nextWander = nowMs() + random(1000, 6000);
+      npcs_.emplace(n->id, std::move(n));
+    }
+    lua_pop(L, 1);
+  }
+  lua_pop(L, 1);
+  return true;
+}
+
+Npc* Game::getNpc(CreatureId id) {
+  auto it = npcs_.find(id);
+  return it == npcs_.end() ? nullptr : it->second.get();
+}
+
+void Game::processNpcs(int64_t now) {
+  for (auto& [id, n] : npcs_) {
+    if (now >= n->nextThink) {
+      n->nextThink = now + 1000;
+      lua_.onNpcThink(id);
+    }
+    if (n->radius <= 0 || now < n->nextWander || now < n->busyUntil) continue;
+    n->nextWander = now + random(3000, 8000);
+    Direction d = static_cast<Direction>(random(0, 3));
+    if (distance(step(n->pos, d), n->home) <= n->radius) moveCreature(*n, d, now);
+  }
+}
+
+void Game::npcSay(Npc& npc, const std::string& text, Player* listener) {
+  if (listener) {
+    int dx = listener->pos.x - npc.pos.x, dy = listener->pos.y - npc.pos.y;
+    if (dx || dy)
+      npc.dir = std::abs(dx) > std::abs(dy) ? (dx > 0 ? Direction::East : Direction::West)
+                                            : (dy > 0 ? Direction::South : Direction::North);
+    npc.busyUntil = nowMs() + 8000;
+  }
+  std::string msg = json::serialize(json::object{
+      {"t", "msg"}, {"kind", "npc"}, {"from", npc.name}, {"fromId", npc.id}, {"text", text}});
+  for (auto& [id, p] : players_)
+    if (distance(p->pos, npc.pos) <= kChatRange) sendToPlayer(*p, msg);
+}
+
+bool Game::openShop(Npc& npc, Player& p) {
+  if (npc.shop.empty() || !currency_ || distance(npc.pos, p.pos) > kNpcRange) return false;
+  p.shopNpc = npc.id;
+  json::array list;
+  for (const auto& e : npc.shop)
+    list.push_back(json::object{{"id", e.type->id}, {"buy", e.buy}, {"sell", e.sell}});
+  sendToPlayer(p, json::serialize(json::object{{"t", "shop"},
+                                               {"npc", npc.id},
+                                               {"name", npc.name},
+                                               {"currency", currency_->id},
+                                               {"items", std::move(list)}}));
+  return true;
+}
+
+void Game::closeShop(Player& p) {
+  if (!p.shopNpc) return;
+  p.shopNpc = 0;
+  sendToPlayer(p, json::serialize(json::object{{"t", "shop_close"}}));
+}
+
+void Game::playerCloseShop(CreatureId id) {
+  if (Player* p = getPlayer(id)) closeShop(*p);
+}
+
+void Game::playerTalk(CreatureId id, CreatureId npcId) {
+  Player* p = getPlayer(id);
+  Npc* n = getNpc(npcId);
+  if (!p || !n) return;
+  if (distance(p->pos, n->pos) > kNpcRange) {
+    sendMessage(*p, "Chegue mais perto para falar com " + n->name + ".", "warning");
+    return;
+  }
+  playerSay(id, "oi", npcId);
+}
+
+namespace {
+const NpcShopEntry* findShopEntry(const Npc& npc, const std::string& item) {
+  for (const auto& e : npc.shop)
+    if (e.type->id == item) return &e;
+  return nullptr;
+}
+}  // namespace
+
+void Game::playerBuy(CreatureId id, CreatureId npcId, const std::string& item, int count) {
+  Player* p = getPlayer(id);
+  Npc* n = getNpc(npcId);
+  if (!p || !n || p->shopNpc != npcId || distance(p->pos, n->pos) > kNpcRange) return;
+  const NpcShopEntry* e = findShopEntry(*n, item);
+  if (!e || e->buy <= 0 || count < 1 || count > 100) return;
+
+  int64_t cost = e->buy * count;
+  // Trabalha numa cópia: só confirma se tudo der certo.
+  Inventory copy = p->inventory;
+  if (copy.countOf(currency_) < cost) {
+    sendMessage(*p, "Você não tem moedas suficientes.", "warning");
+    return;
+  }
+  copy.remove(currency_, static_cast<int>(cost));
+  if (copy.add(e->type, count) != count) {
+    sendMessage(*p, "Não há espaço na sua mochila.", "warning");
+    return;
+  }
+  p->inventory = copy;
+  p->inventoryDirty = true;
+  sendMessage(*p, "Você comprou " + itemLabel(e->type, count) + " por " + std::to_string(cost) + " moedas.",
+              "loot");
+}
+
+void Game::playerSell(CreatureId id, CreatureId npcId, const std::string& item, int count) {
+  Player* p = getPlayer(id);
+  Npc* n = getNpc(npcId);
+  if (!p || !n || p->shopNpc != npcId || distance(p->pos, n->pos) > kNpcRange) return;
+  const NpcShopEntry* e = findShopEntry(*n, item);
+  if (!e || e->sell <= 0 || count < 1) return;
+  count = std::min({count, p->inventory.countOf(e->type), 10000});
+  if (count <= 0) {
+    sendMessage(*p, "Você não tem esse item na mochila.", "warning");
+    return;
+  }
+  int64_t gain = e->sell * count;
+  Inventory copy = p->inventory;
+  copy.remove(e->type, count);
+  if (copy.add(currency_, static_cast<int>(gain)) != gain) {
+    sendMessage(*p, "Não há espaço na mochila para as moedas.", "warning");
+    return;
+  }
+  p->inventory = copy;
+  p->inventoryDirty = true;
+  sendMessage(*p, "Você vendeu " + itemLabel(e->type, count) + " por " + std::to_string(gain) + " moedas.",
+              "loot");
 }

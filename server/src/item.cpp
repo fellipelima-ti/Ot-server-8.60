@@ -20,8 +20,8 @@ Slot slotFromName(const std::string& name) {
 int Inventory::capacityFor(const ItemType* type) const {
   int cap = 0;
   for (const auto& s : backpack) {
-    if (s.empty()) cap += type->stackable ? kMaxStack : 1;
-    else if (type->stackable && s.type == type) cap += kMaxStack - s.count;
+    if (s.empty()) cap += type->stackable ? type->maxStack : 1;
+    else if (type->stackable && s.type == type) cap += type->maxStack - s.count;
   }
   return cap;
 }
@@ -32,8 +32,8 @@ int Inventory::add(const ItemType* type, int count) {
   if (type->stackable) {
     for (auto& s : backpack) {
       if (left == 0) break;
-      if (!s.empty() && s.type == type && s.count < kMaxStack) {
-        int n = std::min(left, kMaxStack - s.count);
+      if (!s.empty() && s.type == type && s.count < type->maxStack) {
+        int n = std::min(left, type->maxStack - s.count);
         s.count += n;
         left -= n;
       }
@@ -42,7 +42,7 @@ int Inventory::add(const ItemType* type, int count) {
   for (auto& s : backpack) {
     if (left == 0) break;
     if (s.empty()) {
-      int n = type->stackable ? std::min(left, kMaxStack) : 1;
+      int n = type->stackable ? std::min(left, type->maxStack) : 1;
       s.type = type;
       s.count = n;
       left -= n;

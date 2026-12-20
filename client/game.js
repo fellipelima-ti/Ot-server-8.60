@@ -82,6 +82,7 @@ function handleMessage(m) {
       $("stat-voc").textContent = m.vocation;
       $("chat-log").innerHTML = "";
       itemState.nearbySig = "";
+      closeShopWindow();
       showScreen("game");
       canvas.focus();
       break;
@@ -98,6 +99,13 @@ function handleMessage(m) {
       break;
     case "inventory":
       renderInventory(m);
+      renderShop();
+      break;
+    case "shop":
+      openShopWindow(m);
+      break;
+    case "shop_close":
+      closeShopWindow();
       break;
   }
 }
@@ -228,9 +236,9 @@ function addChat(text, kind) {
 }
 
 function onChatMessage(m) {
-  if (m.kind === "say") {
-    addChat(`${m.from}: ${m.text}`, "say");
-    state.bubbles.set(m.fromId, { text: m.text, until: performance.now() + 4000 });
+  if (m.kind === "say" || m.kind === "npc") {
+    addChat(`${m.from}: ${m.text}`, m.kind);
+    state.bubbles.set(m.fromId, { text: m.text, until: performance.now() + 5000, npc: m.kind === "npc" });
   } else {
     addChat(m.text, m.kind);
   }
@@ -267,7 +275,12 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Escape") {
-    send({ t: "target", id: 0 });
+    if (shopState.open) {
+      send({ t: "close_shop" });
+      closeShopWindow();
+    } else {
+      send({ t: "target", id: 0 });
+    }
     return;
   }
   if (e.key === " ") {
@@ -294,7 +307,11 @@ canvas.addEventListener("mousedown", (e) => {
   const tx = Math.floor(px / TILE + state.camera.x - (VIEW_W - 1) / 2);
   const ty = Math.floor(py / TILE + state.camera.y - (VIEW_H - 1) / 2);
   for (const c of state.creatures.values()) {
-    if (!c.player && Math.round(c.rx) === tx && Math.round(c.ry) === ty) {
+    if (c.npc && Math.round(c.rx) === tx && Math.round(c.ry) === ty) {
+      send({ t: "talk", id: c.id });
+      return;
+    }
+    if (!c.player && !c.npc && Math.round(c.rx) === tx && Math.round(c.ry) === ty) {
       send({ t: "target", id: c.id === state.you.target ? 0 : c.id });
       return;
     }
@@ -541,8 +558,9 @@ function drawCreature(c, sx, sy, isTarget, time) {
   const ny = sy - 10;
   ctx.fillStyle = "#000";
   ctx.fillText(label, cx + 1, ny + 1);
-  ctx.fillStyle = c.id === state.myId ? "#7ee081" : c.player ? "#f0f0f0" : "#ffb3b3";
+  ctx.fillStyle = c.id === state.myId ? "#7ee081" : c.player ? "#f0f0f0" : c.npc ? "#8fd3ff" : "#ffb3b3";
   ctx.fillText(label, cx, ny);
+  if (c.npc) return;  // NPCs não têm barra de vida
   ctx.fillStyle = "#000";
   ctx.fillRect(cx - 13, sy - 7, 26, 4);
   ctx.fillStyle = c.hp > 60 ? "#3ccf4e" : c.hp > 25 ? "#e8c23a" : "#e04646";
@@ -639,11 +657,23 @@ function render(time) {
       continue;
     }
     const [sx, sy] = toScreen(c.rx, c.ry);
-    const text = b.text.length > 40 ? b.text.slice(0, 40) + "…" : b.text;
-    ctx.fillStyle = "#000";
-    ctx.fillText(text, sx + TILE / 2 + 1, sy - 21);
-    ctx.fillStyle = "#f5d76e";
-    ctx.fillText(text, sx + TILE / 2, sy - 22);
+    // Quebra falas longas em linhas de até 34 caracteres (no máximo 3 linhas).
+    const words = b.text.split(" ");
+    const lines = [];
+    let line = "";
+    for (const w of words) {
+      if ((line + " " + w).trim().length > 34 && line) { lines.push(line); line = w; }
+      else line = (line + " " + w).trim();
+    }
+    if (line) lines.push(line);
+    if (lines.length > 3) { lines.length = 3; lines[2] += "…"; }
+    lines.forEach((l, i) => {
+      const ly = sy - 22 - (lines.length - 1 - i) * 12;
+      ctx.fillStyle = "#000";
+      ctx.fillText(l, sx + TILE / 2 + 1, ly + 1);
+      ctx.fillStyle = b.npc ? "#8fd3ff" : "#f5d76e";
+      ctx.fillText(l, sx + TILE / 2, ly);
+    });
   }
 
   state.effects = state.effects.filter((e) => time - e.start < 900);

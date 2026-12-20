@@ -4,10 +4,12 @@
 -- icon: desenho no cliente (sword, axe, dagger, club, bow, staff, wand, shield, helmet, hood,
 --       armor, robe, legs, boots, potion, coin, fur, tusk, silk, bone, ear, core, meat, gem).
 -- vocations: lista de vocações que podem equipar (omitido = todas).
+-- maxStack: limite de uma pilha na mochila (padrão 100).
 
 items = {
   -- Moeda
-  { id = "moeda_ouro", name = "Moeda de ouro", icon = "coin", color = "#f1c232", stackable = true, value = 1 },
+  { id = "moeda_ouro", name = "Moeda de ouro", icon = "coin", color = "#f1c232", stackable = true,
+    maxStack = 10000, value = 1 },
 
   -- Armas corpo a corpo
   { id = "adaga", name = "Adaga", icon = "dagger", color = "#c8ccd2", slot = "weapon", attack = 3, value = 15 },

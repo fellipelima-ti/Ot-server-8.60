@@ -168,6 +168,16 @@ class WsSession : public Connection, public std::enable_shared_from_this<WsSessi
     } else if (type == "pickup") {
       game_.playerPickup(playerId_, {static_cast<int>(jint(m, "x", -1)), static_cast<int>(jint(m, "y", -1))},
                          static_cast<int>(jint(m, "index", -1)));
+    } else if (type == "talk") {
+      game_.playerTalk(playerId_, static_cast<CreatureId>(jint(m, "id")));
+    } else if (type == "buy") {
+      game_.playerBuy(playerId_, static_cast<CreatureId>(jint(m, "npc")), jstr(m, "item"),
+                      static_cast<int>(jint(m, "count", 1)));
+    } else if (type == "sell") {
+      game_.playerSell(playerId_, static_cast<CreatureId>(jint(m, "npc")), jstr(m, "item"),
+                       static_cast<int>(jint(m, "count", 1)));
+    } else if (type == "close_shop") {
+      game_.playerCloseShop(playerId_);
     } else if (type == "logout") {
       game_.leaveGame(playerId_);
       playerId_ = 0;

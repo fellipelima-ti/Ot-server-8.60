@@ -199,6 +199,31 @@ int l_getMagicBonus(lua_State* L) {
   return 1;
 }
 
+int l_isNpc(lua_State* L) {
+  lua_pushboolean(L, g_game->getNpc(argCid(L, 1)) != nullptr);
+  return 1;
+}
+
+int l_npcSay(lua_State* L) {
+  if (Npc* n = g_game->getNpc(argCid(L, 1))) {
+    Player* listener = lua_isnoneornil(L, 3) ? nullptr : argPlayer(L, 3);
+    g_game->npcSay(*n, luaL_checkstring(L, 2), listener);
+  }
+  return 0;
+}
+
+int l_openShop(lua_State* L) {
+  Npc* n = g_game->getNpc(argCid(L, 1));
+  Player* p = argPlayer(L, 2);
+  lua_pushboolean(L, n && p && g_game->openShop(*n, *p));
+  return 1;
+}
+
+int l_closeShop(lua_State* L) {
+  if (Player* p = argPlayer(L, 1)) g_game->closeShop(*p);
+  return 0;
+}
+
 int l_getTime(lua_State* L) {
   lua_pushinteger(L, nowMs());
   return 1;
@@ -231,6 +256,8 @@ void Scripting::registerApi() {
       {"addItem", l_addItem},           {"removeItem", l_removeItem},
       {"getItemCount", l_getItemCount}, {"getItemName", l_getItemName},
       {"getMagicBonus", l_getMagicBonus},
+      {"isNpc", l_isNpc},               {"npcSay", l_npcSay},
+      {"openShop", l_openShop},         {"closeShop", l_closeShop},
   };
   for (const auto& fn : api) lua_register(L_, fn.name, fn.func);
 }
@@ -328,6 +355,23 @@ bool Scripting::onUseItem(CreatureId cid, const std::string& item, int slot) {
   bool handled = lua_toboolean(L_, -1);
   lua_pop(L_, 1);
   return handled;
+}
+
+bool Scripting::onNpcHear(CreatureId npc, CreatureId cid, const std::string& text) {
+  if (!callEvent("onNpcHear", [&] {
+        lua_pushinteger(L_, npc);
+        lua_pushinteger(L_, cid);
+        lua_pushstring(L_, text.c_str());
+        return 3;
+      }, 1))
+    return false;
+  bool handled = lua_toboolean(L_, -1);
+  lua_pop(L_, 1);
+  return handled;
+}
+
+void Scripting::onNpcThink(CreatureId npc) {
+  callEvent("onNpcThink", [&] { lua_pushinteger(L_, npc); return 1; }, 0);
 }
 
 int64_t luaFieldInt(lua_State* L, int idx, const char* key, int64_t def) {

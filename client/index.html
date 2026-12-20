@@ -36,7 +36,21 @@
   <section id="screen-game" class="screen hidden">
     <div class="game-layout">
       <div class="game-main">
-        <canvas id="canvas" width="480" height="352"></canvas>
+        <div class="canvas-wrap">
+          <canvas id="canvas" width="480" height="352"></canvas>
+          <div id="shop" class="panel hidden">
+            <div class="shop-head">
+              <h3 id="shop-title">Loja</h3>
+              <span class="shop-gold">Moedas: <strong id="shop-gold">0</strong></span>
+              <button id="shop-close" class="secondary" title="Fechar (Esc)">×</button>
+            </div>
+            <div class="shop-tabs">
+              <button id="shop-tab-buy" class="tab">Comprar</button>
+              <button id="shop-tab-sell" class="tab">Vender</button>
+            </div>
+            <div id="shop-list"></div>
+          </div>
+        </div>
         <div id="chat-log"></div>
         <input id="chat-input" maxlength="255" placeholder="Pressione Enter para falar...">
       </div>
@@ -64,6 +78,8 @@
             <li>Clique no monstro: atacar · Esc: cancelar</li>
             <li>Clique na bolsa ao lado ou Espaço: pegar loot</li>
             <li>Enter: chat e magias · !ajuda: comandos</li>
+            <li>Clique no NPC (nome azul) ou diga "oi" perto dele</li>
+            <li>Com o NPC: palavras-chave, "loja" e "tchau"</li>
           </ul>
         </details>
         <button id="btn-logout" class="secondary">Sair do jogo</button>
@@ -74,5 +90,6 @@
   <div id="tooltip" class="hidden"></div>
   <script src="game.js"></script>
   <script src="items.js"></script>
+  <script src="shop.js"></script>
 </body>
 </html>
